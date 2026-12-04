@@ -337,10 +337,66 @@ async function carregarMapa(chave) {
   } catch (_) {}
   $("mapa-info").textContent = mapa.pontos.length ? "linha: sua melhor volta" : "";
 }
+/* ------------------------------------------------------------ radar da disputa (canto do mapa) */
+// Seu carro no centro, os outros em quadradinhos: frente para cima, direita para a direita.
+// O lado é ampliado para o lado a lado ficar claro; a frente é comprimida (perto grande, longe
+// pequeno): até 300 m cabem, e um carro colado continua colado.
+const RADAR_COR = { normal: COR.tinta2, lado: COR.amarelo, rapido: COR.vermelho, freando: COR.vermelho,
+                    parado: COR.vermelho, alvo: COR.verde };
+let ultimoRadar = null;
+function radarCaixa(w, h, comPista) {
+  // com a pista desenhada: no canto direito; sem: grande, no meio do cartão
+  if (comPista) { const RW = Math.min(118, w * 0.34), RH = Math.min(190, h - 16); return [w - RW - 8, h - RH - 8, RW, RH]; }
+  const RH = Math.min(h - 16, 300), RW = Math.min(w - 16, RH * 0.62);
+  return [(w - RW) / 2, (h - RH) / 2, RW, RH];
+}
+function desenharRadar(ctx, caixa, carros) {
+  const [x0, y0, RW, RH] = caixa;
+  if (RH < 90) return;
+  ctx.save();
+  ctx.fillStyle = "rgba(17,18,22,.94)"; ctx.strokeStyle = COR.linha; ctx.lineWidth = 1;
+  ctx.beginPath(); ctx.roundRect(x0, y0, RW, RH, 10); ctx.fill(); ctx.stroke();
+  ctx.beginPath(); ctx.roundRect(x0, y0, RW, RH, 10); ctx.clip();
+  const cx = x0 + RW / 2, cy = y0 + 18 + (RH - 18) * 0.6;
+  const frente = (RH - 18) * 0.6 - 14, atras = (RH - 18) * 0.4 - 12;
+  const Y = (f) => cy - (f >= 0 ? frente * (f / (f + 25)) / (300 / 325) : -atras * (-f / (-f + 25)) / (60 / 85));
+  const kl = (RW / 2 - 9) / 8;                 // 8 m de lado até a borda
+  ctx.strokeStyle = "rgba(255,255,255,.05)";   // faixas (uma a cada 3,5 m)
+  for (const l of [-5.25, -1.75, 1.75, 5.25]) { ctx.beginPath(); ctx.moveTo(cx + l * kl, y0 + 18); ctx.lineTo(cx + l * kl, y0 + RH); ctx.stroke(); }
+  ctx.fillStyle = COR.tinta3; ctx.font = "700 9.5px system-ui"; ctx.textAlign = "left";
+  ctx.fillText("RADAR", x0 + 8, y0 + 13);
+  const CW = Math.max(9, RW * 0.085), CH = CW * 1.65;
+  for (const c of carros) {
+    const x = cx + Math.max(-8, Math.min(8, c.l)) * kl;
+    const y = Math.max(y0 + 22 + CH / 2, Math.min(y0 + RH - CH / 2 - 3, Y(Math.min(c.f, 300))));
+    const fora = c.f > 60;
+    const cor = RADAR_COR[c.tipo] || COR.tinta2;
+    if (c.tipo === "parado" && Math.floor(Date.now() / 300) % 2) ctx.globalAlpha = .45;
+    ctx.fillStyle = cor;
+    ctx.beginPath(); ctx.roundRect(x - CW / 2, y - CH / 2, CW, CH, 2.5); ctx.fill();
+    ctx.globalAlpha = 1;
+    if (c.tipo === "parado") {  // X de batido
+      ctx.strokeStyle = COR.fundo || "#07080a"; ctx.lineWidth = 1.6;
+      ctx.beginPath(); ctx.moveTo(x - 3, y - 3); ctx.lineTo(x + 3, y + 3); ctx.moveTo(x + 3, y - 3); ctx.lineTo(x - 3, y + 3); ctx.stroke();
+    }
+    if (fora) {  // longe à frente: a distância embaixo
+      ctx.fillStyle = cor; ctx.font = "700 9px system-ui"; ctx.textAlign = "center";
+      ctx.fillText(Math.round(c.f) + " m", x, y + CH / 2 + 10);
+    }
+  }
+  ctx.fillStyle = COR.roxo; ctx.strokeStyle = COR.tinta; ctx.lineWidth = 1.5;
+  ctx.beginPath(); ctx.roundRect(cx - CW / 2, cy - CH / 2, CW, CH, 2.5); ctx.fill(); ctx.stroke();
+  ctx.restore();
+}
+
 function desenharMapa(e) {
   const [ctx, w, h] = canvasPronto($("mapa"));
+  if (e) ultimoRadar = e.jogo === "pista" && Array.isArray(e.radar) ? e.radar : null;
   const pts = mapa.pontos;
+  const wm = ultimoRadar && pts.length ? radarCaixa(w, h, true)[0] - 4 : w;  // a pista fica à esquerda do radar
+  if (ultimoRadar) desenharRadar(ctx, radarCaixa(w, h, pts.length > 0), ultimoRadar);
   if (!pts.length) {
+    if (ultimoRadar) return;  // na pista sem mapa gravado: só o radar
     ctx.fillStyle = COR.tinta3; ctx.font = "12px system-ui"; ctx.textAlign = "center";
     ctx.fillText("O mapa aparece depois da primeira volta", w / 2, h / 2 - 7);
     ctx.fillText("válida gravada neste carro e pista.", w / 2, h / 2 + 10);
@@ -348,8 +404,8 @@ function desenharMapa(e) {
   }
   let mx = Infinity, my = Infinity, Mx = -Infinity, My = -Infinity;
   for (const [x, y] of pts) { mx = Math.min(mx, x); my = Math.min(my, y); Mx = Math.max(Mx, x); My = Math.max(My, y); }
-  const pad = 18, k = Math.min((w - 2 * pad) / ((Mx - mx) || 1), (h - 2 * pad) / ((My - my) || 1));
-  const ox = (w - (Mx - mx) * k) / 2, oy = (h - (My - my) * k) / 2;
+  const pad = 18, k = Math.min((wm - 2 * pad) / ((Mx - mx) || 1), (h - 2 * pad) / ((My - my) || 1));
+  const ox = (wm - (Mx - mx) * k) / 2, oy = (h - (My - my) * k) / 2;
   const P = (x, y) => [ox + (x - mx) * k, oy + (y - my) * k];
   ctx.lineJoin = "round"; ctx.lineCap = "round";
   ctx.beginPath(); pts.forEach(([x, y], i) => { const [a, b] = P(x, y); i ? ctx.lineTo(a, b) : ctx.moveTo(a, b); });
