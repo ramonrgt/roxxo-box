@@ -338,12 +338,33 @@ async function carregarMapa(chave) {
   $("mapa-info").textContent = mapa.pontos.length ? "linha: sua melhor volta" : "";
 }
 /* ------------------------------------------------------------ radar da disputa (canto do mapa) */
-// Seu carro no centro, os outros em quadradinhos: frente para cima, direita para a direita.
+// Seu carro no centro, os outros como silhuetas de GT3: frente para cima, direita para a direita.
 // O lado é ampliado para o lado a lado ficar claro; a frente é comprimida (perto grande, longe
 // pequeno): até 300 m cabem, e um carro colado continua colado.
 const RADAR_COR = { normal: COR.tinta2, lado: COR.amarelo, rapido: COR.vermelho, freando: COR.vermelho,
                     parado: COR.vermelho, alvo: COR.verde };
 let ultimoRadar = null;
+// GT3 visto de cima (frente para cima): carroceria com para-lamas, para-brisa e asa. L = comprimento.
+function silhuetaGt3(ctx, x, y, L, cor, giro = 0) {
+  const W = L * 0.46, P = (a, b) => [a * W, b * L];
+  ctx.save(); ctx.translate(x, y); ctx.rotate(giro);
+  ctx.fillStyle = "rgba(0,0,0,.45)"; ctx.beginPath(); ctx.ellipse(W * 0.1, L * 0.05, W * 0.6, L * 0.53, 0, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = "#050506";
+  for (const wy of [-0.3, 0.29]) for (const s of [-1, 1]) ctx.fillRect(s * W * 0.44 - W * 0.09, wy * L - L * 0.09, W * 0.18, L * 0.18);
+  ctx.beginPath(); ctx.moveTo(...P(0, -0.5));
+  ctx.quadraticCurveTo(...P(0.3, -0.5), ...P(0.4, -0.43)); ctx.quadraticCurveTo(...P(0.53, -0.35), ...P(0.5, -0.22));
+  ctx.quadraticCurveTo(...P(0.41, -0.08), ...P(0.42, 0.04)); ctx.quadraticCurveTo(...P(0.54, 0.16), ...P(0.51, 0.33));
+  ctx.quadraticCurveTo(...P(0.49, 0.48), ...P(0.36, 0.5)); ctx.lineTo(...P(-0.36, 0.5));
+  ctx.quadraticCurveTo(...P(-0.49, 0.48), ...P(-0.51, 0.33)); ctx.quadraticCurveTo(...P(-0.54, 0.16), ...P(-0.42, 0.04));
+  ctx.quadraticCurveTo(...P(-0.41, -0.08), ...P(-0.5, -0.22)); ctx.quadraticCurveTo(...P(-0.53, -0.35), ...P(-0.4, -0.43));
+  ctx.quadraticCurveTo(...P(-0.3, -0.5), ...P(0, -0.5));
+  ctx.closePath(); ctx.fillStyle = cor; ctx.fill();
+  ctx.fillStyle = "rgba(5,7,10,.85)";  // para-brisa e asa
+  ctx.beginPath(); ctx.moveTo(...P(-0.3, -0.02)); ctx.quadraticCurveTo(...P(-0.33, -0.17), ...P(0, -0.18));
+  ctx.quadraticCurveTo(...P(0.33, -0.17), ...P(0.3, -0.02)); ctx.closePath(); ctx.fill();
+  ctx.fillRect(-W * 0.52, L * 0.41, W * 1.04, L * 0.06);
+  ctx.restore();
+}
 function radarCaixa(w, h, comPista) {
   // com a pista desenhada: no canto direito; sem: grande, no meio do cartão
   if (comPista) { const RW = Math.min(118, w * 0.34), RH = Math.min(190, h - 16); return [w - RW - 8, h - RH - 8, RW, RH]; }
@@ -365,27 +386,25 @@ function desenharRadar(ctx, caixa, carros) {
   for (const l of [-5.25, -1.75, 1.75, 5.25]) { ctx.beginPath(); ctx.moveTo(cx + l * kl, y0 + 18); ctx.lineTo(cx + l * kl, y0 + RH); ctx.stroke(); }
   ctx.fillStyle = COR.tinta3; ctx.font = "700 9.5px system-ui"; ctx.textAlign = "left";
   ctx.fillText("RADAR", x0 + 8, y0 + 13);
-  const CW = Math.max(9, RW * 0.085), CH = CW * 1.65;
+  const CW = Math.max(9, RW * 0.085), CH = CW * 2.1;
   for (const c of carros) {
     const x = cx + Math.max(-8, Math.min(8, c.l)) * kl;
     const y = Math.max(y0 + 22 + CH / 2, Math.min(y0 + RH - CH / 2 - 3, Y(Math.min(c.f, 300))));
     const fora = c.f > 60;
     const cor = RADAR_COR[c.tipo] || COR.tinta2;
     if (c.tipo === "parado" && Math.floor(Date.now() / 300) % 2) ctx.globalAlpha = .45;
-    ctx.fillStyle = cor;
-    ctx.beginPath(); ctx.roundRect(x - CW / 2, y - CH / 2, CW, CH, 2.5); ctx.fill();
-    ctx.globalAlpha = 1;
-    if (c.tipo === "parado") {  // X de batido
-      ctx.strokeStyle = COR.fundo || "#07080a"; ctx.lineWidth = 1.6;
-      ctx.beginPath(); ctx.moveTo(x - 3, y - 3); ctx.lineTo(x + 3, y + 3); ctx.moveTo(x + 3, y - 3); ctx.lineTo(x - 3, y + 3); ctx.stroke();
+    if (c.tipo !== "normal") {  // brilho em volta de quem pede atenção
+      ctx.fillStyle = cor + "30"; ctx.beginPath(); ctx.arc(x, y, CH * 0.75, 0, Math.PI * 2); ctx.fill();
     }
+    silhuetaGt3(ctx, x, y, CH, cor, c.tipo === "parado" ? 0.55 : 0);  // batido fica atravessado
+    ctx.globalAlpha = 1;
     if (fora) {  // longe à frente: a distância embaixo
       ctx.fillStyle = cor; ctx.font = "700 9px system-ui"; ctx.textAlign = "center";
       ctx.fillText(Math.round(c.f) + " m", x, y + CH / 2 + 10);
     }
   }
-  ctx.fillStyle = COR.roxo; ctx.strokeStyle = COR.tinta; ctx.lineWidth = 1.5;
-  ctx.beginPath(); ctx.roundRect(cx - CW / 2, cy - CH / 2, CW, CH, 2.5); ctx.fill(); ctx.stroke();
+  ctx.fillStyle = "rgba(181,124,255,.22)"; ctx.beginPath(); ctx.arc(cx, cy, CH * 0.75, 0, Math.PI * 2); ctx.fill();
+  silhuetaGt3(ctx, cx, cy, CH, COR.roxo);
   ctx.restore();
 }
 
